@@ -198,6 +198,63 @@ func TestNew(t *testing.T) {
 	}
 }
 
+func TestResolveLocalNameserver(t *testing.T) {
+	tests := []struct {
+		name     string
+		contents string
+		path     string
+		readErr  error
+		want     string
+		wantErr  error
+	}{
+		{
+			name:     "systemd resolver",
+			contents: "nameserver 127.0.0.53\n",
+			path:     "/run/systemd/resolve/resolv.conf",
+			want:     resolv1,
+		},
+		{
+			name:     "NetworkManager resolver",
+			contents: "nameserver 127.0.0.1\n",
+			path:     "/run/NetworkManager/no-stub-resolv.conf",
+			want:     resolv1,
+		},
+		{
+			name:     "fallback file missing",
+			contents: "nameserver 127.0.0.53\n",
+			path:     "/run/systemd/resolve/resolv.conf",
+			readErr:  os.ErrNotExist,
+			want:     "nameserver 127.0.0.53\n",
+		},
+		{
+			name:     "fallback file unreadable",
+			contents: "nameserver 127.0.0.1\n",
+			path:     "/run/NetworkManager/no-stub-resolv.conf",
+			readErr:  os.ErrPermission,
+			wantErr:  os.ErrPermission,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			readFile := func(path string) ([]byte, error) {
+				assert.Equal(t, tt.path, path)
+				if tt.readErr != nil {
+					return nil, &os.PathError{Op: "open", Path: path, Err: tt.readErr}
+				}
+				return []byte(resolv1), nil
+			}
+			got, err := resolveLocalNameserver([]byte(tt.contents), readFile)
+			if tt.wantErr != nil {
+				assert.ErrorIs(t, err, tt.wantErr)
+				assert.Nil(t, got)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tt.want, string(got))
+		})
+	}
+}
+
 func TestAdd(t *testing.T) {
 	tests := []struct {
 		name        string

@@ -90,11 +90,11 @@ func getDefaultResolvConf(params *Params) ([]byte, bool, error) {
 		return contents, hostNS, nil
 	}
 
-	contents, err = resolveLocalNameserver(contents)
+	contents, err = resolveLocalNameserver(contents, os.ReadFile)
 	return contents, hostNS, err
 }
 
-func resolveLocalNameserver(contents []byte) ([]byte, error) {
+func resolveLocalNameserver(contents []byte, readFile func(string) ([]byte, error)) ([]byte, error) {
 	ns := getNameservers(contents)
 	if len(ns) != 1 {
 		return contents, nil
@@ -112,7 +112,7 @@ func resolveLocalNameserver(contents []byte) ([]byte, error) {
 		return contents, nil
 	}
 
-	resolvedContents, err := os.ReadFile(path)
+	resolvedContents, err := readFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return contents, nil
 	}
