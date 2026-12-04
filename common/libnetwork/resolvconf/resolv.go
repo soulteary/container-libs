@@ -90,35 +90,37 @@ func getDefaultResolvConf(params *Params) ([]byte, bool, error) {
 		return contents, hostNS, nil
 	}
 
+	contents, err = resolveLocalNameserver(contents, os.ReadFile)
+	return contents, hostNS, err
+}
+
+func resolveLocalNameserver(contents []byte, readFile func(string) ([]byte, error)) ([]byte, error) {
 	ns := getNameservers(contents)
-	// Check for local only resolver, in this case we want to get the real nameservers
-	// since localhost is not reachable from the netns.
-	if len(ns) == 1 {
-		var path string
-		switch ns[0] {
-		case systemdResolvedIP:
-			// used by systemd-resolved
-			path = "/run/systemd/resolve/resolv.conf"
-		case localhost:
-			// used by NetworkManager https://github.com/containers/podman/issues/13599
-			path = "/run/NetworkManager/no-stub-resolv.conf"
-		}
-		if path != "" {
-			// read the actual resolv.conf file for
-			resolvedContents, err := os.ReadFile(path)
-			if err != nil {
-				// do not error when the file does not exists, the detection logic is not perfect
-				if !errors.Is(err, os.ErrNotExist) {
-					return nil, false, fmt.Errorf("local resolver detected, but could not read real resolv.conf at %q: %w", path, err)
-				}
-			} else {
-				logrus.Debugf("found local resolver, using %q to get the nameservers", path)
-				contents = resolvedContents
-			}
-		}
+	if len(ns) != 1 {
+		return contents, nil
 	}
 
-	return contents, hostNS, nil
+	// A container in its own network namespace cannot reach the host loopback resolver.
+	var path string
+	switch ns[0] {
+	case systemdResolvedIP:
+		path = "/run/systemd/resolve/resolv.conf"
+	case localhost:
+		// NetworkManager can keep an unforwarded resolv.conf next to its stub.
+		path = "/run/NetworkManager/no-stub-resolv.conf"
+	default:
+		return contents, nil
+	}
+
+	resolvedContents, err := readFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return contents, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("local resolver detected, but could not read real resolv.conf at %q: %w", path, err)
+	}
+	logrus.Debugf("found local resolver, using %q to get the nameservers", path)
+	return resolvedContents, nil
 }
 
 // unsetSearchDomainsIfNeeded removes the search domain when they contain a single dot as element.
